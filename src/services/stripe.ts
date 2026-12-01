@@ -25,6 +25,28 @@ export function isStripeConfigured(): boolean {
   return !!process.env.STRIPE_SECRET_KEY;
 }
 
+/**
+ * The publishable key the browser may see — TEST mode only, mirroring the
+ * secret-key guard in getStripe(): a live publishable key (`pk_live_...`)
+ * or anything malformed is treated as "not configured", never handed to
+ * the client. Returns null when unset/refused.
+ */
+export function getStripePublishableKey(): string | null {
+  const key = process.env.STRIPE_PUBLISHABLE_KEY;
+  return key && key.startsWith("pk_test_") ? key : null;
+}
+
+/**
+ * True only when the buyer-facing card-confirm step can actually run:
+ * the server can create/verify PaymentIntents (secret test key) AND the
+ * browser can confirm them (publishable test key). When false, the orders
+ * page keeps the pre-Stripe behaviour exactly (mock pay, or the legacy
+ * pay button when only the secret key is set).
+ */
+export function isStripeCardPayConfigured(): boolean {
+  return isStripeConfigured() && getStripePublishableKey() !== null;
+}
+
 let client: Stripe | null = null;
 
 /** Lazily build the Stripe client; throws when no key is set or it is not a test key. */
