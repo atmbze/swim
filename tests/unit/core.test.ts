@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { distanceMiles } from "@/services/geo";
+import { getStripePublishableKey, isStripeCardPayConfigured } from "@/services/stripe";
 import { sniffImage } from "@/services/uploads";
 import { computePlatformFee, feeBpsFor } from "@/services/fees";
 import { listingSchema, orderSchema, registerSchema, promoSchema } from "@/services/validation";
@@ -74,7 +75,59 @@ describe("platform fees (locked 2026-11-21)", () => {
   });
 });
 
+describe("stripe test-mode key guards (card-confirm step)", () => {
+  const saved = { secret: process.env.STRIPE_SECRET_KEY, pub: process.env.STRIPE_PUBLISHABLE_KEY };
+  afterEach(() => {
+    if (saved.secret === undefined) delete process.env.STRIPE_SECRET_KEY; else process.env.STRIPE_SECRET_KEY = saved.secret;
+    if (saved.pub === undefined) delete process.env.STRIPE_PUBLISHABLE_KEY; else process.env.STRIPE_PUBLISHABLE_KEY = saved.pub;
+  });
+  it("exposes the publishable key only when it is a test key", () => {
+    delete process.env.STRIPE_PUBLISHABLE_KEY;
+    expect(getStripePublishableKey()).toBeNull();
+    process.env.STRIPE_PUBLISHABLE_KEY = "pk_test_unit_placeholder";
+    expect(getStripePublishableKey()).toBe("pk_test_unit_placeholder");
+    // Live keys are refused for the browser, same as server-side for secrets.
+    process.env.STRIPE_PUBLISHABLE_KEY = "pk_live_unit_placeholder";
+    expect(getStripePublishableKey()).toBeNull();
+    process.env.STRIPE_PUBLISHABLE_KEY = "not-a-stripe-key";
+    expect(getStripePublishableKey()).toBeNull();
+  });
+  it("card pay is configured only with BOTH test keys present", () => {
+    delete process.env.STRIPE_SECRET_KEY; delete process.env.STRIPE_PUBLISHABLE_KEY;
+    expect(isStripeCardPayConfigured()).toBe(false);
+    process.env.STRIPE_SECRET_KEY = "sk_test_unit_placeholder";
+    expect(isStripeCardPayConfigured()).toBe(false); // secret only -> legacy flow
+    process.env.STRIPE_PUBLISHABLE_KEY = "pk_test_unit_placeholder";
+    expect(isStripeCardPayConfigured()).toBe(true);
+    process.env.STRIPE_PUBLISHABLE_KEY = "pk_live_unit_placeholder";
+    expect(isStripeCardPayConfigured()).toBe(false);
+  });
+});
+
 describe("security headers config", () => {
+  it("allows Stripe.js origins in CSP only when a test publishable key is set", async () => {
+    const saved = process.env.STRIPE_PUBLISHABLE_KEY;
+    try {
+      // @ts-expect-error — next.config.mjs has no type declarations
+      const config = (await import("../../next.config.mjs")).default;
+      const cspOf = async () => {
+        const headers = await config.headers();
+        const all = headers.find((h: { source: string }) => h.source === "/(.*)");
+        return all.headers.find((h: { key: string }) => h.key === "Content-Security-Policy").value as string;
+      };
+      delete process.env.STRIPE_PUBLISHABLE_KEY;
+      expect(await cspOf()).not.toContain("js.stripe.com");
+      process.env.STRIPE_PUBLISHABLE_KEY = "pk_live_unit_placeholder";
+      expect(await cspOf()).not.toContain("js.stripe.com");
+      process.env.STRIPE_PUBLISHABLE_KEY = "pk_test_unit_placeholder";
+      const csp = await cspOf();
+      expect(csp).toContain("https://js.stripe.com");
+      expect(csp).toContain("https://api.stripe.com");
+      expect(csp).toContain("https://hooks.stripe.com");
+    } finally {
+      if (saved === undefined) delete process.env.STRIPE_PUBLISHABLE_KEY; else process.env.STRIPE_PUBLISHABLE_KEY = saved;
+    }
+  });
   it("serves a strict Content-Security-Policy on all routes", async () => {
     // @ts-expect-error — next.config.mjs has no type declarations
     const config = (await import("../../next.config.mjs")).default;
