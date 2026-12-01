@@ -143,13 +143,26 @@ Server-side only, behind env flags:
   verifies the intent succeeded before flipping the order to paid. With no
   key configured the route answers 503 and pay stays mock.
 - Keys: `STRIPE_SECRET_KEY` (`sk_test_...`) + `STRIPE_PUBLISHABLE_KEY`
-  (`pk_test_...`) in Vercel env. The app **refuses live keys** on staging.
+  (`pk_test_...`) in Vercel env. The app **refuses live keys** on staging —
+  server-side for the secret key, and the publishable key is likewise only
+  ever handed to the browser / given a CSP allowance when it is `pk_test_`.
   The key is NOT in the repo or the staging env file — the store owner must
   provide the test-mode secret key via the secure flow (never pasted in chat),
   after which it goes into Vercel env only and the staging deploy picks it up.
-- Still to build once the key lands: the buyer-facing card-confirm step
-  (Stripe.js + publishable key on the orders page) — the server side above is
-  done; the card form is the remaining piece.
+- Buyer-facing card-confirm step: **BUILT** (branch `neon-port`). On the
+  buyer's orders page, a pending_payment purchase shows a Stripe.js Card
+  Element form (`src/components/StripePayForm.tsx` + the dependency-free
+  Stripe.js loader in `src/components/stripe-js.ts`) when — and only when —
+  both test keys are configured. Opening it creates the PaymentIntent via
+  the route above, the buyer confirms with a test card via Stripe.js, and
+  only on a `succeeded` intent does the UI fire the existing `pay` action,
+  which re-verifies success server-side before flipping the order to paid.
+  With no publishable key the page keeps the previous flow exactly (mock
+  pay, or the legacy pay button when only the secret key is set). CSP in
+  `next.config.mjs` allows js.stripe.com / api.stripe.com /
+  hooks.stripe.com only while a `pk_test_` key is configured.
+  **Remaining gate: the test keys themselves in Vercel env** — no code is
+  left to build for test-mode checkout.
 - [ ] Promo code `WELCOME10` on a direct order shows the 10% discount in `total_cents`
 - [ ] Admin login (`admin@swim.test`): admin page loads, moderation actions work
 - [ ] Hard refresh / new browser: still logged in (session persisted in Neon, not local state)
@@ -167,8 +180,9 @@ Server-side only, behind env flags:
 
 - Rate limiting is in-memory per instance (`src/services/ratelimit.ts`) — resets on cold
   start, not shared across instances. Move to a shared store (e.g. Upstash Redis) later.
-- Payments: Stripe test mode is wired server-side behind env flags (see above);
-  until test keys are set, checkout stays mock and the platform fee is computed
-  and stored on every order but no money moves. The buyer card-confirm UI is
-  the remaining piece once the key lands.
+- Payments: Stripe test mode is fully wired behind env flags (server-side
+  plus the buyer card-confirm UI on the orders page — see above); until the
+  test keys are set in Vercel env, checkout stays mock and the platform fee
+  is computed and stored on every order but no money moves. The keys are
+  the only remaining gate for test-mode checkout.
 - Vercel Hobby is non-commercial — staging/rehearsal only; Pro is required at launch.
