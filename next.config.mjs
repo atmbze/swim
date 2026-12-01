@@ -13,17 +13,29 @@ try {
 // nonce-based CSP lives on branch port/promo-limit-exif and is the
 // pre-launch hardening path; 'unsafe-inline' is the staging fix.
 // Dev additionally allows 'unsafe-eval' for Next.js HMR.
-const csp = [
-  "default-src 'self'",
-  `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ""}`,
-  "style-src 'self' 'unsafe-inline'",
-  `img-src 'self' data: blob:${r2Origin}`,
-  "font-src 'self'",
-  "connect-src 'self'",
-  "frame-ancestors 'none'",
-  "base-uri 'self'",
-  "form-action 'self'",
-].join("; ");
+//
+// Stripe.js (buyer card-confirm step, TEST mode only): Stripe's script,
+// Elements iframes and API calls are allowed ONLY when a test publishable
+// key is configured (pk_test_..., mirroring the server-side guard in
+// src/services/stripe.ts — a live key gets no CSP allowance either).
+// With no key set the CSP is byte-identical to the pre-Stripe one and
+// checkout stays on mock pay. Built per-request (in headers()) so the
+// allowance follows the env actually present at serve time.
+function buildCsp() {
+  const stripe = process.env.STRIPE_PUBLISHABLE_KEY?.startsWith("pk_test_") ?? false;
+  return [
+    "default-src 'self'",
+    `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ""}${stripe ? " https://js.stripe.com" : ""}`,
+    "style-src 'self' 'unsafe-inline'",
+    `img-src 'self' data: blob:${r2Origin}`,
+    "font-src 'self'",
+    `connect-src 'self'${stripe ? " https://api.stripe.com" : ""}`,
+    ...(stripe ? ["frame-src https://js.stripe.com https://hooks.stripe.com"] : []),
+    "frame-ancestors 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+  ].join("; ");
+}
 export default {
   poweredByHeader: false,
   async headers() {
@@ -31,7 +43,7 @@ export default {
       { key: "X-Content-Type-Options", value: "nosniff" },
       { key: "X-Frame-Options", value: "DENY" },
       { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
-      { key: "Content-Security-Policy", value: csp },
+      { key: "Content-Security-Policy", value: buildCsp() },
     ] }];
   },
 };
